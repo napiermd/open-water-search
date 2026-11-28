@@ -1,2 +1,2 @@
-# The trained detector (AGPL-3.0). Install it in its own environment and pass its Python as --detector-python.
+# The trained detector (AGPL-3.0). sh detector/setup.sh installs it in its own environment, detector-venv/.
 ultralytics==8.4.218

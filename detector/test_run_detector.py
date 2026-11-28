@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory
 
 from PIL import Image
 
-from run_detector import ROOT, run
+from run_detector import ROOT, pick_device, run
 
 STAND_IN = {"name": "corner-box stand-in"}
 
@@ -48,6 +48,12 @@ def write_scoring_folder(folder, swimmer, width=301, height=200):
 
 
 class DetectorRun(unittest.TestCase):
+    def test_auto_picks_an_nvidia_gpu_then_an_apple_gpu_then_the_cpu(self):
+        self.assertEqual(pick_device("auto", cuda=True, mps=True), "cuda")
+        self.assertEqual(pick_device("auto", cuda=False, mps=True), "mps")
+        self.assertEqual(pick_device("auto", cuda=False, mps=False), "cpu")
+        self.assertEqual(pick_device("cpu", cuda=True, mps=True), "cpu")
+
     def setUp(self):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)

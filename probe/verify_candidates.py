@@ -1,6 +1,6 @@
 """Have Muse Ember check a detector's candidate boxes, one request per photo, and score the ones it accepts.
 
-    python3 probe/verify_candidates.py CANDIDATES INPUTS_MANIFEST SCORING_DIR --out OUT --budget 0.25 [--key-file KEY]
+    python3 probe/verify_candidates.py CANDIDATES INPUTS_MANIFEST SCORING_DIR --out OUT --budget 0.25
 
 CANDIDATES is a detector's boxes.json (see detector/run_detector.py). For each photo, its swimmer boxes (class 0)
 are taken in order of detector confidence, at most MAX_CANDIDATES of them. Each becomes a square crop centred on the
@@ -15,7 +15,6 @@ sightings.json, scorecard.json and summary.json.
 """
 import argparse
 import json
-import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -25,7 +24,7 @@ from PIL import Image
 
 # The check itself lives in flag_check, which open_water_search.py --mode detector-check shares.
 from flag_check import CHECKS, CROP_PIXELS, CROP_SCALE, MAX_CANDIDATES, MIN_CROP, PROMPT, candidates, read_checks, request_body
-from open_water_search import Ember, RateLimited, is_transient
+from open_water_search import RateLimited, is_transient
 from runner import LIMIT, MODEL, NANO, price
 from score import groundtruth, score_sightings
 
@@ -97,13 +96,12 @@ def main(arguments=None, api=None):
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--budget", type=float, required=True, help="most to spend on Ember, in dollars")
     parser.add_argument("--parallel", type=int, default=8)
-    parser.add_argument("--key-file", type=Path)
     parser.add_argument("--prompt-file", type=Path, help="a revised check prompt, instead of the one every sealed run used")
     args = parser.parse_args(arguments)
     if api is None:
-        if args.key_file:
-            os.environ["MODEL_API_KEY"] = args.key_file.read_text().strip()
-        api = Ember()
+        raise SystemExit("verify_candidates.py makes no live calls (docs/adr/0019). The sealed checks replay their "
+                         "saved answers. For a paid check, run probe/open_water_search.py, whose default mode sends "
+                         "the same check.")
     photos = json.loads(args.candidates.read_text())
     paths = {f["frame"]: args.inputs.parent / f["image"] for f in json.loads(args.inputs.read_text())["frames"]}
     args.out.mkdir(parents=True, exist_ok=False)

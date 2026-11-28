@@ -2,7 +2,7 @@
 
 A published detector trained on SeaDronesSee runs locally, at no cost, on the same validation photos as Ember, and `probe/score.py detector` scores its boxes under the same rule as Ember's sightings.
 
-This folder is licensed under AGPL-3.0 (see [LICENSE](LICENSE)) because the detector code (ultralytics) and the checkpoint are AGPL-3.0. The rest of the repository keeps its own license. The search tool imports nothing from this folder, and `test_run_detector.py` checks that. `open_water_search.py --mode detector-check` runs `run_detector.py` as its own program, with the Python given by `--detector-python`, and reads the `boxes.json` it writes.
+This folder is licensed under AGPL-3.0 (see [LICENSE](LICENSE)) because the detector code (ultralytics) and the checkpoint are AGPL-3.0. The rest of the repository keeps its own license. The search tool imports nothing from this folder, and `test_run_detector.py` checks that. `open_water_search.py`, in its default detector-check mode, runs `run_detector.py` as its own program with `detector-venv/bin/python` (or the Python given by `--detector-python`) and reads the `boxes.json` it writes.
 
 ## The detector
 
@@ -51,11 +51,10 @@ MOBDrone is footage the detector never trained or was selected on. Its label fil
 
 ## Run it again
 
-Needs Python 3 with ultralytics 8.4.218 (we used torch 2.15.0 on an Apple Silicon GPU) and network access for the first download of the weights. On a Mac, run outside any sandbox that hides the GPU. Elsewhere pass `--device cpu` or `--device 0`.
+Needs Python 3 with ultralytics 8.4.218 (we used torch 2.15.0 on an Apple Silicon GPU) and network access for the first download of the weights. `sh detector/setup.sh` makes `detector-venv/` with it. The detector runs on an NVIDIA GPU, then an Apple GPU, then the CPU, whichever it finds first, and `--device` picks one. On a Mac, run outside any sandbox that hides the GPU.
 
 ~~~
-python -m venv detector-venv
-detector-venv/bin/pip install ultralytics==8.4.218
+sh detector/setup.sh
 export YOLO_CONFIG_DIR=/tmp/ultralytics-config
 
 # The 30 published validation frames: fetch them with probe/fetch_frames.py.

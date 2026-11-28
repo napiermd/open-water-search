@@ -36,7 +36,7 @@
           <div class="result-row" role="row"><span role="rowheader">Detector alone<small>post hoc comparator, confidence 0.05</small></span><b role="cell">611</b><span role="cell" class="alarms"><span class="fill" style="--n: 445"></span><b>445</b></span></div>
           <div class="result-row ember" role="row"><span role="rowheader">Detector, then Ember<small>Ember checks every flag</small></span><b role="cell">619</b><span role="cell" class="alarms"><span class="fill" style="--n: 85"></span><b>85</b></span></div>
         </div>
-        <code class="command">python probe/open_water_search.py flight.mp4 --mode detector-check --detector-python detector-venv/bin/python --out results</code>
+        <code class="command">python probe/open_water_search.py flight.mp4 --out results</code>
         <figcaption>Each plan and pass rule was committed before its run. MOBDrone cost $0.0318 and AFO cost $0.0706. The AFO rule required a detector setting that reached 619. The detector topped out at 611, so we chose that comparator after seeing the result. The same check lost on SeaDronesSee, the footage the detector was trained on.</figcaption>
       </figure>
     </section>
@@ -187,7 +187,7 @@
     <section aria-labelledby="checks-title">
       <h2 id="checks-title" class="section-title">Two checks on the 30 validation photos</h2>
       <p><strong>Meta’s grounding format became the default.</strong> Asking for points on Meta’s 0–1,000 grid found 69 of 134 swimmers with one close look and 79 with two, with 13 marks on no swimmer. It had to reach 63, 74 and at most 24.</p>
-      <p><strong>Letting Ember choose its own close looks lost.</strong> At equal spend, agent mode found 54 swimmers against the fixed method’s 79. Each tool-calling step resends the frame’s conversation, so the same money bought 51 calls instead of 90, and 9 of the 30 photos never got a close look. The fixed method stays the default, and agent mode stays available with <code>--mode agent</code>.</p>
+      <p><strong>Letting Ember choose its own close looks lost.</strong> At equal spend, agent mode found 54 swimmers against the fixed method’s 79. Each tool-calling step resends the frame’s conversation, so the same money bought 51 calls instead of 90, and 9 of the 30 photos never got a close look. Agent mode stays available with <code>--mode agent</code>.</p>
       <div class="table-wrap">
         <table class="numbers">
           <thead><tr><th scope="col">134 swimmers, equal spend</th><th scope="col">Found</th><th scope="col">Marks with no swimmer</th><th scope="col">Calls</th></tr></thead>
@@ -256,15 +256,13 @@
 
     <section aria-labelledby="run-title">
       <h2 id="run-title" class="section-title">Run it on your own flight</h2>
-      <pre><code>pip install pillow
+      <pre><code>pip install -r requirements.txt
+sh detector/setup.sh
+python probe/ledger.py init --cap 10
 export MODEL_API_KEY=your-meta-model-api-key
 python probe/open_water_search.py flight.mp4 --out results --budget 0.10
-open results/report.html
-
-# Detector first, then Ember checks every flag
-python -m venv detector-venv && detector-venv/bin/pip install ultralytics==8.4.218
-python probe/open_water_search.py flight.mp4 --mode detector-check --detector-python detector-venv/bin/python --out results --budget 0.10</code></pre>
-      <p>The flight can be a video, cut into one frame per second with ffmpeg, or a folder of photos one second apart. You get <code>search-record.json</code> with the possible people, the coverage timeline and every handoff message, a report page built from it, and <code>calls.jsonl</code> with every request and its cost. Add <code>--mode agent</code> to let Ember choose its own close looks.</p>
+open results/report.html</code></pre>
+      <p>The flight can be a video, cut into one frame per second with ffmpeg, or a folder of photos one second apart. You get <code>search-record.json</code> with the possible people, the coverage timeline and every handoff message, a report page built from it, and <code>calls.jsonl</code> with every request and its cost. The detector flags every frame and Ember checks each flag. The spending ledger holds every paid run on the machine under one cap. <code>--mode fixed</code> and <code>--mode agent</code> run the earlier searches, in which Ember chooses its own close looks.</p>
     </section>
 
     <section aria-labelledby="limits-title">

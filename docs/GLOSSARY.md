@@ -60,6 +60,9 @@ _Avoid_: out-of-distribution data, new data
 **Spending cap** — The most a run may spend on Ember. A run stops itself before any request could cross it.
 _Avoid_: budget limit, ceiling
 
+**Spending ledger** — One record, outside the repository, of what every paid run on a machine has spent against a shared cap. A run reserves its whole spending cap there before it starts and is refused when that does not fit.
+_Avoid_: wallet, account, tracker
+
 **Flight** — The footage from one drone sortie, as a video or as photos in time order. It is the unit the tool searches.
 _Avoid_: batch, folder, upload
 

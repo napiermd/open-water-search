@@ -1,13 +1,16 @@
 """--mode detector-check: a trained detector flags every frame, and Ember checks each frame's flags in one request."""
 import io
 import json
+import os
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import mock
 
 from PIL import Image
 
+import ledger
 import open_water_search
 from flag_check import read_checks
 from simulated_ember import refuse_network
@@ -81,7 +84,8 @@ class DetectorCheck(unittest.TestCase):
         cls.detected = []
         printed = io.StringIO()
         with redirect_stdout(printed), refuse_network():
-            open_water_search.main([str(write_frames(root / "flight")), "--out", str(cls.out), "--mode", "detector-check"],
+            # No --mode: detector-check is the default.
+            open_water_search.main([str(write_frames(root / "flight")), "--out", str(cls.out)],
                                    cls.ember, detect=lambda frames: cls.detected.append(frames) or DETECTOR_BOXES)
         cls.printed = printed.getvalue()
         cls.record = json.loads((cls.out / "search-record.json").read_text())
@@ -89,6 +93,10 @@ class DetectorCheck(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.folder.cleanup()
+
+    def test_detector_check_is_the_default_mode(self):
+        self.assertEqual(self.record["settings"]["mode"], "detector-check")
+        self.assertEqual(self.record["settings"]["detector"]["device"], "auto")
 
     def test_one_request_per_flagged_frame_carrying_every_swimmer_flag(self):
         self.assertEqual(len(self.ember.requests), 2)
@@ -140,6 +148,92 @@ class DetectorCheck(unittest.TestCase):
                                         "--mode", "detector-check"], ember, detect=broken)
             self.assertEqual(ember.requests, [])
             self.assertFalse((root / "results").exists())
+
+
+class SpendingLedger(unittest.TestCase):
+    """A paid run reserves its whole --budget in the shared ledger and settles what it spent when it ends."""
+
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.file = self.root / "ledger.json"
+        environment = mock.patch.dict(os.environ, OPEN_WATER_SEARCH_LEDGER=str(self.file), MODEL_API_KEY="test")
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.embers = []
+        # The paid path builds its own Ember. Swap in the scripted one, with the network refused.
+        paid = mock.patch.object(open_water_search, "Ember", lambda: self.embers.append(ScriptedEmber()) or self.embers[-1])
+        paid.start()
+        self.addCleanup(paid.stop)
+
+    def open_ledger(self, cap, spent):
+        with redirect_stdout(io.StringIO()):
+            ledger.main(["init", "--cap", cap, "--spent", spent, "--note", "test opening"])
+
+    def paid_run(self, budget, detect=lambda frames: DETECTOR_BOXES, name="results"):
+        printed = io.StringIO()
+        with redirect_stdout(printed), refuse_network():
+            open_water_search.main([str(write_frames(self.root / (name + "-flight"))), "--out", str(self.root / name),
+                                    "--budget", budget], detect=detect)
+        return printed.getvalue()
+
+    def test_a_paid_run_settles_what_it_spent_and_releases_the_rest(self):
+        self.open_ledger("10", "2.49")
+        printed = self.paid_run("0.05")
+        saved = json.loads(self.file.read_text())
+        run = saved["runs"][0]
+        spent = ledger.spent_in(self.root / "results")
+        self.assertGreater(spent, 0)
+        self.assertEqual((run["reserved_nanodollars"], run["spent_nanodollars"]), (50_000_000, spent))
+        self.assertEqual(ledger.totals(saved), dict(spent=2_490_000_000 + spent, held=0,
+                                                    remaining=7_510_000_000 - spent))
+        self.assertIn("Spending ledger: $2.49 spent of the $10.00 cap", printed)
+
+    def test_a_budget_over_what_remains_is_refused_before_any_call(self):
+        self.open_ledger("2.50", "2.49")
+        with self.assertRaises(SystemExit) as refused:
+            self.paid_run("0.05")
+        self.assertIn("more than the $0.01 left under the $2.50 cap", str(refused.exception))
+        self.assertEqual(self.embers[0].requests, [])
+        self.assertEqual(json.loads(self.file.read_text())["runs"], [])
+        self.assertFalse((self.root / "results").exists())
+
+    def test_a_run_that_fails_before_ember_settles_at_zero(self):
+        self.open_ledger("10", "2.49")
+
+        def broken(frames):
+            raise SystemExit("The detector failed")
+
+        with self.assertRaises(SystemExit):
+            self.paid_run("0.05", detect=broken)
+        run = json.loads(self.file.read_text())["runs"][0]
+        self.assertEqual(run["spent_nanodollars"], 0)
+
+    def test_without_a_ledger_file_the_run_is_limited_only_by_its_budget(self):
+        printed = self.paid_run("0.05")
+        self.assertIn("No spending ledger at", printed)
+        self.assertFalse(self.file.exists())
+
+    def test_a_run_with_its_own_api_leaves_the_ledger_untouched(self):
+        self.open_ledger("10", "2.49")
+        before = self.file.read_text()
+        with redirect_stdout(io.StringIO()), refuse_network():
+            open_water_search.main([str(write_frames(self.root / "flight")), "--out", str(self.root / "results")],
+                                   ScriptedEmber(), detect=lambda frames: DETECTOR_BOXES)
+        self.assertEqual(self.file.read_text(), before)
+
+    def test_settle_releases_a_run_that_stopped_before_it_could_settle_itself(self):
+        self.open_ledger("10", "2.49")
+        out = self.root / "killed"
+        ledger.reserve(50_000_000, out)
+        out.mkdir()
+        (out / "calls.jsonl").write_text(json.dumps(dict(paid_nanodollars=40_000)) + "\n")
+        self.assertEqual(ledger.totals(json.loads(self.file.read_text()))["held"], 50_000_000)
+        with redirect_stdout(io.StringIO()):
+            ledger.main(["settle", str(out)])
+        self.assertEqual(ledger.totals(json.loads(self.file.read_text())),
+                         dict(spent=2_490_040_000, held=0, remaining=7_509_960_000))
 
 
 if __name__ == "__main__":

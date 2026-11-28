@@ -1,12 +1,15 @@
 """Run a SeaDronesSee-trained YOLO26m detector on a list of photos and write its boxes for probe/score.py.
 
-    python detector/run_detector.py INPUTS_MANIFEST OUT_DIR [--tiles] [--weights PATH] [--device mps]
+    python detector/run_detector.py INPUTS_MANIFEST OUT_DIR [--tiles] [--weights PATH] [--device auto]
 
 INPUTS_MANIFEST lists photos as {frame, image, width, height, sha256}, with image relative to the manifest's folder.
 OUT_DIR gets boxes.json, one {frame, width, height, boxes} per photo with boxes [x1, y1, x2, y2, confidence, class]
 in original-image pixels, and seal.json. Without --tiles each photo goes to the model whole. With --tiles it goes as
 the nine tiles of probe/runner.py's 3 x 3 grid, the same tiles Ember gets close looks at. Either way the model sees
 each image at 640 pixels, the size it was trained at.
+
+--device auto (the default) runs on an NVIDIA GPU, then an Apple GPU, then the CPU, whichever is found first.
+seal.json records the device the model ran on.
 
 The checkpoint downloads on first use from a pinned Hugging Face commit and is checked against its SHA-256.
 This folder is AGPL-3.0 (see LICENSE). The search tool imports nothing from it.
@@ -83,6 +86,15 @@ def fetch_weights(path):
     return path
 
 
+def pick_device(device, cuda, mps):
+    """The device to run on: device itself unless it is auto, else the first of cuda, mps and cpu found."""
+    if device != "auto":
+        return device
+    if cuda:
+        return "cuda"
+    return "mps" if mps else "cpu"
+
+
 def yolo(weights, device, min_confidence=MIN_CONFIDENCE):
     """predict() for the checkpoint, sending each image alone at 640 pixels and keeping boxes at min_confidence
     or more (0.25 unless asked otherwise), and the seal's description of the model."""
@@ -90,6 +102,7 @@ def yolo(weights, device, min_confidence=MIN_CONFIDENCE):
     import torch
     import ultralytics
 
+    device = pick_device(device, torch.cuda.is_available(), torch.backends.mps.is_available())
     if device == "mps" and not torch.backends.mps.is_available():
         sys.exit("MPS is not available. Run outside the Codex sandbox, or pass --device cpu.")
     model = ultralytics.YOLO(weights)
@@ -111,7 +124,9 @@ def main():
     parser.add_argument("out", type=Path, help="folder for boxes.json and seal.json")
     parser.add_argument("--tiles", action="store_true", help="send the nine 3 x 3 tiles instead of the whole photo")
     parser.add_argument("--weights", type=Path, default=ROOT / "detector" / "weights" / "seadronessee-yolo26m-best.pt")
-    parser.add_argument("--device", default="mps")
+    parser.add_argument("--device", default="auto",
+                        help="auto (default: an NVIDIA GPU, then an Apple GPU, then the CPU), cuda, a CUDA device "
+                             "number, mps or cpu")
     parser.add_argument("--min-confidence", type=float, default=MIN_CONFIDENCE,
                         help="keep boxes at this confidence or more (default 0.25); lower it to collect candidates")
     args = parser.parse_args()

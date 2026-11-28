@@ -204,9 +204,12 @@ def refuse_network():
 def run_command(arguments, ember, as_given=False):
     """Run the real command with ember in place of Meta. Returns its exit status and what it printed.
 
-    Scripted answers are written in the frozen prompts' fractions, so the command runs with --format frozen unless
-    a test names a format itself or passes as_given=True to run the arguments exactly as written.
+    Scripted answers are overviews and close looks, so the command runs the fixed method unless a test names a
+    --mode. They are written in the frozen prompts' fractions, so it also runs with --format frozen unless a test
+    names a format itself or passes as_given=True to keep the default grounding format.
     """
+    if "--mode" not in arguments:
+        arguments = [*arguments, "--mode", "fixed"]
     if not as_given and "--format" not in arguments:
         arguments = [*arguments, "--format", "frozen"]
     printed = io.StringIO()

@@ -205,19 +205,5 @@ class AgentMode(unittest.TestCase):
         self.assertEqual(printed.splitlines()[:4], [entry["text"] for entry in log])
         self.assertEqual([entry["seconds"] for entry in log], sorted(entry["seconds"] for entry in log))
 
-    def test_the_fixed_two_look_method_stays_the_default(self):
-        folder = TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        flight = write_flight(Path(folder.name) / "flight", [(300, 200)])
-        out = Path(folder.name) / "results"
-        ember = SimulatedEmber({("frame-01", -1): '{"tiles":[4,0]}', ("frame-01", 4): "[]", ("frame-01", 0): "[]"})
-        status, _ = run_command([str(flight), "--out", str(out)], ember)
-        record = json.loads((out / "search-record.json").read_text())
-        self.assertEqual(record["settings"]["mode"], "fixed")
-        self.assertEqual([images_in(request) for request in ember.requests],
-                         [[("frame-01", -1)], [("frame-01", 4)], [("frame-01", 0)]])
-        self.assertFalse(any("tools" in request for request in ember.requests))
-
-
 if __name__ == "__main__":
     unittest.main()
