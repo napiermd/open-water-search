@@ -30,13 +30,16 @@ If the flight has the drone's GPS position for its photos, pass it with `--posit
 | File in `results/` | What it holds |
 |---|---|
 | `search-record.json` | The search record: every possible sighting in source-image pixels, the possible people they merge into with a handoff message for each, the coverage timeline with every section's status for every second, every Ember call with its tokens and cost, and how the run ended |
-| `report.html` | The reviewer queue, highest confidence first, and a coverage map of every frame, built from the search record |
+| `report.html` | The handoffs for the crew, the reviewer queue, highest confidence first, and a coverage map of every frame, built from the search record |
+| `handoffs/handoff-N.html` | One crew reply file per possible person, which opens offline (see below) |
 | `queue.json` | Up to five sightings per frame, in source-image pixels, built from the search record |
 | `coverage.json` | Every section's status for every frame, from the search record |
 | `calls.jsonl` | Every Ember request, with its token usage, cost and answer |
 | `detector-boxes.json` | Every box the detector returned for every frame (not written in `--mode fixed` or `--mode agent`) |
 
 The search record also records photos per minute.
+
+**Crew reply files.** Each file in `handoffs/` holds one handoff message, the full frame and the close-up Ember checked, with nothing to load from the network. Send it to a boat crew. The crew says “I see them” and pins that person on the unmarked frame, asks for another cue, or, after a cue, says “I still don’t see them.” Saving keeps every message in the file, so the crew sends the saved file back. The operator opens it and sees the crew’s pin next to the sighting, its distance in frame pixels, whether it falls inside the detector’s box, and whether it lies nearer another possible person in the same frame. The operator can answer with another cue and save the file for the crew again. `python probe/crew_reply.py RESULTS_DIR` writes the files again for an existing results folder. The eight handoffs of the recorded two-minute flight on the site are these same files, rebuilt by `runs/live-detector-check/build_handoffs.py`.
 
 ## Web pages
 

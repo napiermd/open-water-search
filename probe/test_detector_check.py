@@ -135,6 +135,13 @@ class DetectorCheck(unittest.TestCase):
         self.assertIn("Ember: “dark rock”", report)
         self.assertTrue((self.out / "crops" / "second-00000-flag1.jpg").exists())
 
+    def test_every_possible_person_gets_a_crew_reply_file_linked_from_the_report(self):
+        self.assertEqual(sorted(path.name for path in (self.out / "handoffs").iterdir()), ["handoff-1.html"])
+        page = (self.out / "handoffs" / "handoff-1.html").read_text()
+        self.assertIn('"pin": [100.0, 50.0], "box": [90, 40, 110, 60]', page)
+        self.assertIn('href="handoffs/handoff-1.html"', (self.out / "report.html").read_text())
+        self.assertIn(f"Crew reply files, one per possible person: {self.out / 'handoffs'}", self.printed)
+
     def test_a_detector_failure_stops_the_run_before_any_ember_call(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)

@@ -33,7 +33,7 @@ flowchart LR
     crew --> operator["Operator compares the returned pin"]
 ~~~
 
-Ember checks crops online through the Meta Model API. The crew can open the saved handoff and place a pin offline. The operator can open the returned reply on the original frame. One recorded two-minute flight checked **115 spots in 57 seconds for $0.008 in Ember usage**. [Run record and saved replies](runs/live-detector-check/README.md)
+Ember checks crops online through the Meta Model API. The command writes a crew reply file for every handoff. The crew opens it offline, pins who they see or asks for another cue, and sends the saved file back. The operator opens it and sees the crew's pin next to the sighting on the original frame. One recorded two-minute flight checked **115 spots in 57 seconds for $0.008 in Ember usage**. [Run record and saved replies](runs/live-detector-check/README.md)
 
 ## Verify or run it
 

@@ -10,7 +10,7 @@ RUN = Path(__file__).resolve().parent
 ROOT = RUN.parents[1]
 sys.path.insert(0, str(ROOT / "probe"))
 from check_merge_rule import holder, labeled_people
-from export_handoff import render
+from crew_reply import render
 from flag_check import crop_square
 
 ATTRIBUTION = "MOBDrone, Cafarelli et al. (2022), CC BY 4.0. Frame resized for display. doi.org/10.5281/zenodo.5996890"
