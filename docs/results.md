@@ -242,3 +242,5 @@ The November 24 runs, with the cost each run folder's README reports. Every call
 | Detector, then Ember: live two-minute clip, one command, first take (`runs/live-detector-check-first-take`) | $0.0081 |
 | Detector, then Ember: live two-minute clip, re-run from the repository folder (`runs/live-detector-check`) | $0.0080 |
 | Detector, then Ember: 300 AFO photos (`runs/verify-afo`) | $0.0706 |
+
+**Project total, reconciled November 28.** Meta's usage export for the project shows 14,381 requests, 7,362,165 input tokens (427,144 cached) and 3,590,041 output tokens, all on muse-ember-1.0, with none after November 26. At the rates above that is $2.490231176 of the $10 hackathon grant, leaving $7.509768824. It matches the local run ledgers and the opening balance of the shared spending ledger (`probe/ledger.py`). Meta's Usage page shows $0.00 billed spend, and Billing shows a $0.00 balance with $7.50 in free credits in use.
