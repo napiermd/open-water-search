@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import unittest
 
-from export_handoff import data_uri
+from crew_reply import data_uri
 
 ROOT = Path(__file__).resolve().parents[1]
 

@@ -21,6 +21,9 @@ RESULTS_DIR receives:
                       Ember call with its tokens and cost, the decision log of every decision line the run printed
                       with its frame, tile and time, and how the run ended
   report.html         the reviewer queue and a coverage map of every frame, built from the search record
+  handoffs/           one crew reply file per possible person, handoff-N.html, which opens offline: the crew pins
+                      who they see or asks for another cue, and the file carries the exchange back and forth
+                      (probe/crew_reply.py)
   queue.json          the reviewer queue: ranked sightings, up to five per frame, built from the search record
   coverage.json       the coverage timeline from the search record: per frame, the tiles Ember checked,
                       flagged, could not read, or never reached
@@ -87,6 +90,7 @@ from tempfile import mkdtemp
 
 from PIL import Image
 
+import crew_reply
 import flag_check
 import grounding_format
 import ledger
@@ -1086,6 +1090,10 @@ def write_report(out, record):
         f'<p><b>#{s["rank"]}</b> {esc(s["frame"])} · {esc(s["tile_name"])} · confidence {s["confidence"]:.2f}</p>'
         + (f'<p class="what">Ember: “{esc(s["what"])}”</p>' if "what" in s else "") + '</li>'
         for s in queue) or "<li><p>No sightings to review.</p></li>"
+    handoffs = "".join(
+        f'<li><p><a href="handoffs/handoff-{p["number"]}.html"><b>Possible person {p["number"]}</b> · open the crew '
+        f'reply file</a></p><p>{esc(p["handoff_message"])}</p></li>'
+        for p in record["possible_people"]) or "<li><p>No possible people to hand off.</p></li>"
     maps = []
     for frame in coverage:
         if "flags" in frame:
@@ -1141,10 +1149,15 @@ a {{ color: #1b594c; }}
 .tile.flagged {{ border: 3px solid #ffdd75; }}
 .tile.checked {{ border: 2px solid #8ce8ec; }}
 .tile.unreadable {{ border: 2px dashed #ff8a3d; }}
+.handoffs {{ padding-left: 1.6rem; }} .handoffs li {{ margin-bottom: .8rem; }} .handoffs p {{ margin: .1rem 0; }}
 {extra_css}</style></head><body>
 <h1>Reviewer queue</h1>
 <p class="muted">{len(coverage)} frames · {len(queue)} sightings to review · {dollars(record["spent_nanodollars"])} spent on Muse Ember. {status}</p>
 <p>{intro}</p>
+<h2>Handoffs for the crew</h2>
+<p>Send each file to a boat crew. It opens offline. The crew pins who they see on the unmarked frame or asks for
+another cue, then saves the file and sends it back. Open their saved file to see their pin next to your sighting.</p>
+<ol class="handoffs">{handoffs}</ol>
 <h2>Sightings, highest confidence first</h2>
 <ol class="queue">{cards}</ol>
 <h2>Coverage map</h2>
@@ -1277,9 +1290,12 @@ def search_flight(args, api, detect, frames, budget):
     (args.out / "queue.json").write_text(json.dumps(queue, indent=2))
     (args.out / "coverage.json").write_text(json.dumps(record["coverage_timeline"], indent=2))
     save_frames(args.out, frames)
+    crew_reply.write_all(args.out, record)
     write_report(args.out, record)
     for person in record["possible_people"]:
         print(person["handoff_message"])
+    if record["possible_people"]:
+        print(f"Crew reply files, one per possible person: {args.out / 'handoffs'}")
     how_it_ended = "Stopped early: " + ending["reason"] if ending["reason"] else "Finished."
     print(f"{len(frames)} frames, {len(queue)} sightings, {dollars(search.spent)} spent. {how_it_ended} "
           f"Search record: {args.out / 'search-record.json'}. Open {args.out / 'report.html'}")

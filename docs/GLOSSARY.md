@@ -84,6 +84,9 @@ _Avoid_: opening, alert, slot
 **Crew reply** — What a crew sends back about one handoff: "I see them" with its own pin, a request for another cue, or "I still don't see them."
 _Avoid_: response, acknowledgment, receipt
 
+**Crew reply file** — The offline HTML file the command writes for one handoff. It carries every crew reply and operator cue as it passes between them.
+_Avoid_: packet, export
+
 **Operator** — The drone pilot or observer who sends handoffs and reads crew replies.
 _Avoid_: pilot, sender, dispatcher
 
