@@ -1,7 +1,9 @@
-"""One frozen paired pass. No scorer imports or access to scoring inputs."""
-import argparse
+"""The frozen paired pass of the published one-zoom runs. No scorer imports or access to scoring inputs.
+
+The sealed runs in experiments/zoom-first were made with this module. It makes no live calls any more. probe/check.py
+replays it against simulated answers, and a paid run goes through probe/open_water_search.py (docs/adr/0019).
+"""
 import base64
-import fcntl
 import hashlib
 import io
 import json
@@ -254,58 +256,3 @@ def execute(root, frames, out, ledger, api, manifest_sha=MANIFEST_SHA):
     pending.write_text(json.dumps(dict(sha256=digest(data),manifest=manifest_sha,model=MODEL,
         limit=LIMIT,reasoning="minimal",overview=OVERVIEW,inspect=INSPECT,arms_at_ceiling=sorted(closed))))
     pending.replace(out / "seal.json")
-
-
-def live(prior, dataset):
-    if not 0<=prior<=9*NANO:
-        raise ValueError("invalid prior project spend")
-    if not os.environ.get("MODEL_API_KEY"):
-        raise SystemExit("Credited personal MODEL_API_KEY unavailable.")
-    base, manifest_sha = DATASETS[dataset]
-    out = base / "live"
-    # Launcher installs OS read restrictions before this interpreter starts.
-    try:
-        with (base/"scoring-only/manifest.json").open("rb") as source:
-            source.read(1)
-    except PermissionError:
-        pass
-    else:
-        raise SystemExit("Use the isolated launcher.")
-    frames=load_inputs(base/"inputs",manifest_sha)
-    out.mkdir(exist_ok=True)
-    with (out/"run.lock").open("a") as lock:
-        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        if (out/"seal.json").exists() or (out/"stop.txt").exists():
-            raise SystemExit("Run sealed or breaker latched.")
-        ledger=Ledger(out/"ledger.sqlite",prior,manifest_sha)
-        # Record the configured route and both prompts before any provider request.
-        settings = out / "settings.json"
-        if not settings.exists():
-            pending = out / "settings.pending"
-            pending.write_text(json.dumps({
-                "dataset": dataset,
-                "route": "https://api.meta.ai/v1/responses",
-                "model": MODEL,
-                "reasoning": "minimal",
-                "max_output_tokens": LIMIT,
-                "max_image_edge": 1000,
-                "jpeg_quality": 90,
-                "manifest_sha256": manifest_sha,
-                "overview_prompt_sha256": digest(OVERVIEW.encode()),
-                "close_look_prompt_sha256": digest(INSPECT.encode()),
-                "per_arm_cap_nano": arm_cap(prior),
-                "probe_cap_nano": PROBE_CAP,
-            }, indent=2))
-            pending.replace(settings)
-        try:
-            execute(base/"inputs",frames,out,ledger,Meta(),manifest_sha)
-        except BaseException as e:
-            (out/"stop.txt").write_text(type(e).__name__+"; reconcile before resuming\n")
-            raise
-
-if __name__=="__main__":
-    parser=argparse.ArgumentParser()
-    parser.add_argument("--prior-nanodollars",type=int,required=True,help="earlier spend that counts against this run's cap")
-    parser.add_argument("--dataset",choices=sorted(DATASETS),default="probe")
-    args=parser.parse_args()
-    live(args.prior_nanodollars,args.dataset)

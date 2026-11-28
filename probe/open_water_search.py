@@ -3,10 +3,14 @@
     MODEL_API_KEY=... python open_water_search.py FLIGHT --out RESULTS_DIR --budget 0.05
 
 FLIGHT is a video file or a folder of photos. A video is cut into one frame per second on this machine with
-ffmpeg. A folder holds one photo per second, ordered in time by file name. Every frame first gets one
-overview, in which Ember ranks the nine tiles of a 3 x 3 grid. Then each frame gets close looks at its
-top-ranked tiles, one round at a time, until the per-frame look count or the spending cap runs out. The
-worst-case cost of every request is reserved against the spending cap before it is sent.
+ffmpeg. A folder holds one photo per second, ordered in time by file name. By default a trained detector flags
+possible swimmers in every frame and Ember checks each flag (see --mode detector-check below). Set the detector up
+once with sh detector/setup.sh. --mode fixed and --mode agent run the earlier searches in which Ember chooses where
+to zoom. The worst-case cost of every request is reserved against the spending cap before it is sent.
+
+A paid run first reserves its whole --budget in the spending ledger shared by every paid run on this machine
+(probe/ledger.py), and refuses to start when the budget does not fit under the ledger's cap. When it ends, it
+records what it spent and releases the rest.
 
 Up to eight requests run at once (--parallel). Requests are spaced out when Meta's rate-limit headers
 run low, and after a 429 the tool waits at least the Retry-After time, then backs off with jitter.
@@ -38,6 +42,9 @@ messages then give the drone position at sighting, and the report maps where the
 position data get no coordinates. Without the file, the search record says position data was unavailable and the
 report shows no map.
 
+--mode fixed gives every frame one overview, in which Ember ranks the nine tiles of a 3 x 3 grid, then close looks
+at its top-ranked tiles, one round at a time, until the per-frame look count (--looks) or the spending cap runs out.
+
 --mode agent lets Ember run the search through tool calls instead of the fixed two-look method. Each frame gets one
 conversation that opens with its overview and a one-line note about the previous frame's sightings. Ember then
 calls three tools: look closer at a tile, report a sighting on the 0-1,000 grid of a close look it received, and
@@ -45,10 +52,12 @@ move to the next frame. Each frame earns an equal share of the spending cap, and
 No frame takes more than 4 close looks. Requests go one at a time, since each turn follows from the last, and each
 tool call prints a line as it happens.
 
---mode detector-check runs a trained detector over every frame first, then has Ember check what it flagged. The
-detector is detector/run_detector.py, a YOLO26m checkpoint trained on SeaDronesSee. It runs as its own program with
---detector-python, a Python that has ultralytics installed, so this tool imports nothing from the AGPL-3.0 detector
-folder. A frame's flags are its swimmer boxes at 0.05 confidence or more, at most 12, most confident first. Each
+--mode detector-check, the default, runs a trained detector over every frame first, then has Ember check what it
+flagged. The detector is detector/run_detector.py, a YOLO26m checkpoint trained on SeaDronesSee. It runs as its own
+program with --detector-python, a Python that has ultralytics installed (detector-venv/bin/python once
+detector/setup.sh has made it), so this tool imports nothing from the AGPL-3.0 detector folder. It runs on an NVIDIA
+GPU, then an Apple GPU, then the CPU, whichever is found first, unless --detector-device names one.
+A frame's flags are its swimmer boxes at 0.05 confidence or more, at most 12, most confident first. Each
 flag becomes a crop three times its size, and one request per frame asks Ember, through structured output, whether
 each crop holds a person in the water, how sure it is and what is there (probe/flag_check.py, the check of the
 sealed run in runs/verify-mobdrone). Flags Ember keeps become sightings, with its words. Flags it dismisses stay in
@@ -80,6 +89,7 @@ from PIL import Image
 
 import flag_check
 import grounding_format
+import ledger
 from runner import INSPECT, LIMIT, MODEL, NANO, OVERVIEW, ROOT, Meta, interpret, prepare, price, rectangle
 from score import grid_points
 
@@ -101,6 +111,8 @@ METRES_PER_DEGREE_EAST = 111_320
 # In detector-check mode each frame gets one request, for all of its detector flags, in place of a tile.
 FLAGS = "flags"
 DETECTOR = ROOT / "detector" / "run_detector.py"
+# The detector's own Python, made by detector/setup.sh. Without it, --detector-python defaults to this Python.
+DETECTOR_PYTHON = ROOT / "detector-venv" / "bin" / "python"
 # The detector settings of the sealed run in runs/verify-mobdrone: keep boxes at this confidence or more.
 FLAG_CONFIDENCE = 0.05
 
@@ -546,7 +558,8 @@ def run(search, frames, looks):
 
 
 def run_detector(frames, python, device):
-    """Run the trained detector over every frame and return its boxes.json: per frame, its boxes in frame pixels.
+    """Run the trained detector over every frame. Returns its boxes.json (per frame, its boxes in frame pixels) and
+    the device it ran on.
 
     The detector is AGPL-3.0 and this tool is MIT, so it runs detector/run_detector.py as its own program with
     python, which needs ultralytics, and imports nothing from it (ADR 0012). It downloads its pinned weights on
@@ -557,7 +570,8 @@ def run_detector(frames, python, device):
     listed = [dict(frame=frame["name"], image=str(frame["path"].resolve()), width=frame["width"], height=frame["height"],
                    sha256=hashlib.sha256(frame["path"].read_bytes()).hexdigest()) for frame in frames]
     (folder / "manifest.json").write_text(json.dumps(dict(frames=listed)))
-    advice = "Pass --detector-python with a Python that has ultralytics installed (see detector/README.md)."
+    advice = ("Set the detector up once with sh detector/setup.sh, or pass --detector-python with a Python that has "
+              "ultralytics installed. Nothing was sent to Ember.")
     try:
         subprocess.run([str(python), str(DETECTOR), str(folder / "manifest.json"), str(folder / "out"),
                         "--min-confidence", str(FLAG_CONFIDENCE), "--device", device],
@@ -566,7 +580,8 @@ def run_detector(frames, python, device):
         raise SystemExit(f"{python} was not found. {advice}")
     except subprocess.CalledProcessError as error:
         raise SystemExit(f"The detector failed: {error.stderr.strip()[-1500:]}\n{advice}")
-    return json.loads((folder / "out" / "boxes.json").read_text())
+    seal = json.loads((folder / "out" / "seal.json").read_text())
+    return json.loads((folder / "out" / "boxes.json").read_text()), seal["model"]["device"]
 
 
 def run_detector_check(search, frames, photos):
@@ -1156,17 +1171,20 @@ def main(arguments=None, api=None, detect=None):
     parser.add_argument("--format", choices=("grounding", "frozen"), default="grounding",
                         help="how close looks ask for marks: Meta's 0-1,000 grounding format with a JSON schema "
                              "(default), or the frozen prompts of the published one-zoom runs")
-    parser.add_argument("--mode", choices=("fixed", "agent", "detector-check"), default="fixed",
-                        help="who chooses the close looks: the fixed method (default), Ember through tool calls, "
-                             "with up to 4 close looks per frame and sightings on the 0-1,000 grid, or "
-                             "detector-check, where a trained detector flags every frame and Ember checks each flag. "
-                             "--looks and --format apply to the fixed method only, and --parallel to fixed and "
-                             "detector-check")
-    parser.add_argument("--detector-python", type=Path, default=Path(sys.executable),
+    parser.add_argument("--mode", choices=("detector-check", "fixed", "agent"), default="detector-check",
+                        help="detector-check (default), where a trained detector flags every frame and Ember checks "
+                             "each flag; or one of the earlier searches in which Ember picks where to zoom: fixed, "
+                             "with an overview and ranked close looks, or agent, through tool calls with up to 4 "
+                             "close looks per frame. --looks and --format apply to fixed only, and --parallel to "
+                             "detector-check and fixed")
+    parser.add_argument("--detector-python", type=Path,
+                        default=DETECTOR_PYTHON if DETECTOR_PYTHON.exists() else Path(sys.executable),
                         help="for detector-check: a Python with ultralytics installed, which runs "
-                             "detector/run_detector.py (default: this Python)")
-    parser.add_argument("--detector-device", default="mps",
-                        help="for detector-check: where the detector runs, mps (default), cpu or a CUDA device number")
+                             "detector/run_detector.py (default: detector-venv/bin/python from detector/setup.sh "
+                             "when it exists, otherwise this Python)")
+    parser.add_argument("--detector-device", default="auto",
+                        help="for detector-check: where the detector runs, auto (default: an NVIDIA GPU, then an "
+                             "Apple GPU, then the CPU), cuda device number, mps or cpu")
     parser.add_argument("--retries", type=int, default=1, choices=range(0, 8), metavar="0-7",
                         help="times to retry a request after a 429 rate-limit reply, a timeout, a dropped connection "
                              "or a 5xx reply (default 1)")
@@ -1174,6 +1192,8 @@ def main(arguments=None, api=None, detect=None):
     parser.add_argument("--positions", type=Path,
                         help="JSON file of the drone's latitude and longitude for each frame, keyed by frame name")
     args = parser.parse_args(arguments)
+    # Only a run that calls Meta spends money, so only it reserves against the spending ledger.
+    paid = api is None
     if api is None:
         if args.key_file:
             os.environ["MODEL_API_KEY"] = args.key_file.read_text().strip()
@@ -1189,19 +1209,46 @@ def main(arguments=None, api=None, detect=None):
     frames = load_frames(cut_into_seconds(args.frames) if args.frames.is_file() else args.frames)
     if args.positions:
         read_positions(args.positions, frames)
+    budget = round(args.budget * NANO)
+    ledger_run = ledger.reserve(budget, args.out) if paid else None
+    if paid and ledger_run is None:
+        print(f"No spending ledger at {ledger.path()}, so this run is limited only by its --budget. "
+              f"To cap every paid run together: python3 probe/ledger.py init --cap DOLLARS")
+    search = None
+    try:
+        search = search_flight(args, api, detect, frames, budget)
+    finally:
+        if ledger_run is not None and search is not None:
+            # Calls still in flight may yet be billed, so their worst case counts as spent.
+            print(ledger.settle(ledger_run, search.spent + search.reserved))
+        elif ledger_run is not None and not args.out.exists():
+            # The run stopped before its first Ember request, for example when the detector failed.
+            print(ledger.settle(ledger_run, 0))
+        elif ledger_run is not None:
+            print(f"The run stopped unexpectedly, so its whole budget stays reserved in the spending ledger. "
+                  f"Release what it did not spend with python3 probe/ledger.py settle {args.out}")
+    # A budget stop is a normal ending. A failed request is not, so scripts and agents can tell from the exit status.
+    if search.ending["outcome"] == "failed":
+        raise SystemExit(1)
+
+
+def search_flight(args, api, detect, frames, budget):
+    """Run the chosen search over the flight and write its results. Returns the finished search."""
     detector_seconds = 0
+    detector_device = args.detector_device
     if args.mode == "detector-check":
         # The detector runs before any Ember call, so a missing ultralytics stops the run before it spends anything.
         if detect is None:
             def detect(frames):
-                return run_detector(frames, args.detector_python, args.detector_device)
+                nonlocal detector_device
+                photos, detector_device = run_detector(frames, args.detector_python, args.detector_device)
+                return photos
         detector_started = time.monotonic()
         photos = detect(frames)
         detector_seconds = time.monotonic() - detector_started
     args.out.mkdir(parents=True, exist_ok=False)
     (args.out / "crops").mkdir()
     (args.out / "frames").mkdir()
-    budget = round(args.budget * NANO)
     search = Search(api, budget, args.out, args.parallel, grounding=args.format == "grounding", retries=args.retries)
     ending = dict(outcome="finished", reason=None)
     try:
@@ -1222,7 +1269,7 @@ def main(arguments=None, api=None, detect=None):
                     retries=args.retries, spending_cap_nanodollars=budget)
     if args.mode == "detector-check":
         settings["detector"] = dict(program="detector/run_detector.py", min_confidence=FLAG_CONFIDENCE,
-                                    most_flags_per_frame=flag_check.MAX_CANDIDATES, device=args.detector_device,
+                                    most_flags_per_frame=flag_check.MAX_CANDIDATES, device=detector_device,
                                     seconds=round(detector_seconds, 3))
     record = search_record(args.frames, settings, frames, search, ending, seconds)
     (args.out / "search-record.json").write_text(json.dumps(record, indent=2))
@@ -1236,9 +1283,8 @@ def main(arguments=None, api=None, detect=None):
     how_it_ended = "Stopped early: " + ending["reason"] if ending["reason"] else "Finished."
     print(f"{len(frames)} frames, {len(queue)} sightings, {dollars(search.spent)} spent. {how_it_ended} "
           f"Search record: {args.out / 'search-record.json'}. Open {args.out / 'report.html'}")
-    # A budget stop is a normal ending. A failed request is not, so scripts and agents can tell from the exit status.
-    if ending["outcome"] == "failed":
-        raise SystemExit(1)
+    search.ending = ending
+    return search
 
 
 if __name__ == "__main__":
